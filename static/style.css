@@ -75,18 +75,21 @@ input:focus, textarea:focus, select:focus { outline: 2px solid #f0b39e; border-c
 .recipe-card .tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .tagpill { background: #fbe9e1; color: #a4431f; border-radius: 8px; padding: 2px 8px; font-size: .72rem; font-weight: 600; }
 
-.plan-days { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-.plan-day { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
-.plan-day.today { border-color: var(--accent); }
-.plan-day .day-head { display: flex; justify-content: space-between; align-items: baseline; }
-.plan-day .day-name { font-weight: 700; }
-.plan-day .day-date { color: var(--muted); font-size: .82rem; }
+.plan-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.plan-list .plan-entry {
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px 12px;
+}
+.plan-entry .check {
+  width: 22px; height: 22px; border: 2px solid var(--line); border-radius: 6px;
+  flex-shrink: 0; cursor: pointer; background: #fff; padding: 0; color: transparent; line-height: 1;
+}
+.plan-entry.done .check { background: var(--ok); border-color: var(--ok); color: #fff; }
+.plan-entry.done .name { text-decoration: line-through; color: var(--muted); }
 .plan-entry { display: flex; align-items: center; gap: 8px; padding: 7px 0; }
 .plan-entry .name { flex: 1; }
 .plan-entry .serv { color: var(--muted); font-size: .85rem; }
 .plan-entry .remove { border: none; background: none; color: var(--muted); font-size: 1.1rem; padding: 2px 6px; }
-.plan-day .add-hint { color: var(--muted); font-size: .85rem; font-style: italic; }
-.plan-day select { font-size: .9rem; padding: 7px; }
 
 #shoppingList .cat { margin-bottom: 14px; }
 #shoppingList .cat h3 { margin: 0 0 6px; font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
@@ -131,8 +134,6 @@ dialog.sheet textarea { resize: vertical; }
 #viewBody li { margin-bottom: 5px; line-height: 1.45; }
 #viewBody .v-notes { background: #fff7e0; border-radius: 10px; padding: 10px 12px; font-size: .9rem; }
 
-.planChoice { display: flex; justify-content: space-between; width: 100%; margin-bottom: 6px; padding: 10px 12px; }
-.planChoice:hover { border-color: var(--accent); }
 .servings-choose { margin-top: 10px; }
 .servings-choose input { width: 80px; }
 .hidden { display: none !important; }

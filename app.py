@@ -2,12 +2,12 @@ import json
 import os
 import re
 import sqlite3
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 from flask import Flask, g, jsonify, render_template, request
 
 from quantities import (
-    UNIT_FAMILIES, best_display_unit, format_amount, guess_category,
+    UNIT_FAMILIES, RANGE_PATTERN, best_display_unit, format_amount, guess_category,
     merge_ingredient_name, parse_quantity, unit_family,
 )
 from recipe_import import fetch_recipe, extract_recipe
@@ -29,7 +29,15 @@ def get_db():
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
         _ensure_shopping_columns(g.db)
+        _ensure_plan_columns(g.db)
     return g.db
+
+
+def _ensure_plan_columns(db):
+    cols = {r["name"] for r in db.execute("PRAGMA table_info(meal_plan)")}
+    if "done" not in cols:
+        db.execute("ALTER TABLE meal_plan ADD COLUMN done INTEGER NOT NULL DEFAULT 0")
+        db.commit()
 
 
 def _ensure_shopping_columns(db):
@@ -68,6 +76,7 @@ CREATE TABLE IF NOT EXISTS meal_plan (
     plan_date TEXT NOT NULL,
     recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
     servings INTEGER NOT NULL DEFAULT 4,
+    done INTEGER NOT NULL DEFAULT 0,
     UNIQUE(plan_date, recipe_id)
 );
 
@@ -104,9 +113,11 @@ def parse_ingredient_line(line):
     text = re.sub(r"^\s*[-*•]\s*", "", text)
     qty_part, _, rest = text.partition(" ")
     lead_amount = None
+    lead_amount_max = None
     parsed_lead = parse_quantity(text)
     if parsed_lead.amount is not None:
         lead_amount = parsed_lead.amount
+        lead_amount_max = parsed_lead.amount_max
         remainder = (parsed_lead.unit + " " + parsed_lead.rest).strip()
     else:
         remainder = text
@@ -114,9 +125,10 @@ def parse_ingredient_line(line):
 
     unit = ""
     amount = lead_amount
+    amount_max = lead_amount_max
     from quantities import normalize_unit, UNIT_ALIASES
     known_units = set(UNIT_ALIASES.values())
-    match = re.match(r"^([\d½¼¾⅓⅔./\s]+)\s*([a-zA-Z][a-zA-Z. ]*?)\s+(.*)$", text + " ")
+    match = re.match(rf"^({RANGE_PATTERN})\s*([a-zA-Z][a-zA-Z. ]*?)\s+(.*)$", text + " ")
     if match:
         candidate = match.group(2).strip()
         normalized = normalize_unit(candidate)
@@ -124,6 +136,7 @@ def parse_ingredient_line(line):
             candidate_qty = parse_quantity(match.group(1).strip())
             if candidate_qty.amount is not None:
                 amount = candidate_qty.amount
+                amount_max = candidate_qty.amount_max
                 unit = normalized
                 remainder = match.group(3).strip()
 
@@ -135,6 +148,7 @@ def parse_ingredient_line(line):
 
     return {
         "amount": amount,
+        "amount_max": amount_max,
         "unit": unit,
         "name": remainder or text,
         "raw": text,
@@ -411,40 +425,39 @@ def web_suggestions():
 
 @app.get("/api/plan")
 def get_plan():
-    week_start = _week_start(request.args.get("week"))
-    days = []
     db = get_db()
-    for offset in range(7):
-        day = week_start + timedelta(days=offset)
-        rows = db.execute(
-            "SELECT mp.id AS plan_id, mp.servings, r.* FROM meal_plan mp "
-            "JOIN recipes r ON r.id = mp.recipe_id WHERE mp.plan_date = ? "
-            "ORDER BY mp.id",
-            (day.isoformat(),),
-        ).fetchall()
-        days.append({
-            "date": day.isoformat(),
-            "entries": [
-                {
-                    "plan_id": r["plan_id"],
-                    "recipe_id": r["id"],
-                    "title": r["title"],
-                    "servings": r["servings"],
-                    "planned_servings": r["servings"],
-                }
-                for r in rows
-            ],
-        })
-    return jsonify({"week_start": week_start.isoformat(), "days": days})
+    rows = db.execute(
+        "SELECT mp.id AS plan_id, mp.plan_date, mp.servings AS planned_servings, mp.done, "
+        "r.id AS recipe_id, r.title, r.servings AS recipe_servings "
+        "FROM meal_plan mp JOIN recipes r ON r.id = mp.recipe_id "
+        "ORDER BY mp.done, mp.id"
+    ).fetchall()
+    entries = [
+        {
+            "plan_id": r["plan_id"],
+            "recipe_id": r["recipe_id"],
+            "title": r["title"],
+            "planned_servings": r["planned_servings"],
+            "recipe_servings": r["recipe_servings"],
+            "date": r["plan_date"],
+            "done": bool(r["done"]),
+        }
+        for r in rows
+    ]
+    return jsonify({"entries": entries})
 
 
 @app.post("/api/plan")
 def add_to_plan():
     data = request.get_json(force=True)
-    try:
-        plan_date = datetime.strptime(str(data.get("date", "")), "%Y-%m-%d").date()
-    except ValueError:
-        return jsonify({"error": "Invalid date."}), 400
+    raw_date = str(data.get("date", "") or "").strip()
+    if raw_date:
+        try:
+            plan_date = datetime.strptime(raw_date, "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify({"error": "Invalid date."}), 400
+    else:
+        plan_date = date.today()
     recipe_id = int(data.get("recipe_id") or 0)
     servings = int(data.get("servings") or 0)
     db = get_db()
@@ -472,43 +485,60 @@ def remove_from_plan(plan_id):
     return jsonify({"ok": True})
 
 
-def _week_start(value):
-    if value:
-        try:
-            d = datetime.strptime(value, "%Y-%m-%d").date()
-        except ValueError:
-            d = date.today()
-    else:
-        d = date.today()
-    return d - timedelta(days=d.weekday())
+@app.patch("/api/plan/<int:plan_id>")
+def toggle_plan_done(plan_id):
+    db = get_db()
+    row = db.execute("SELECT done FROM meal_plan WHERE id = ?", (plan_id,)).fetchone()
+    if row is None:
+        return jsonify({"error": "Plan entry not found."}), 404
+    db.execute("UPDATE meal_plan SET done = ? WHERE id = ?", (0 if row["done"] else 1, plan_id))
+    db.commit()
+    return jsonify({"ok": True, "done": not bool(row["done"])})
 
 
-def _accumulate(entry, amount, unit, scale):
+@app.post("/api/plan/clear-done")
+def clear_done_plan():
+    db = get_db()
+    cur = db.execute("DELETE FROM meal_plan WHERE done = 1")
+    db.commit()
+    return jsonify({"ok": True, "removed": cur.rowcount})
+
+
+def _accumulate(entry, amount, amount_max, unit, scale):
     family = unit_family(unit)
     if family:
         fam = entry.setdefault("families", {}).setdefault(
-            family, {"base": 0.0, "seen": {}}
+            family, {"min": 0.0, "max": 0.0, "seen": {}}
         )
         if unit not in fam["seen"]:
             fam["seen"][unit] = UNIT_FAMILIES[family][unit]
-        fam["base"] += amount * scale * UNIT_FAMILIES[family][unit]
+        factor = UNIT_FAMILIES[family][unit]
+        fam["min"] += amount * scale * factor
+        fam["max"] += (amount_max if amount_max is not None else amount) * scale * factor
         entry["has_amount"] = True
     else:
         key = f"unit:{unit}"
-        bucket = entry.setdefault("counts", {})
-        bucket[key] = bucket.get(key, 0.0) + (amount or 1) * scale
+        bucket = entry.setdefault("counts", {}).setdefault(key, [0.0, 0.0])
+        bucket[0] += (amount or 1) * scale
+        high = amount_max if amount_max is not None else amount
+        bucket[1] += (high or 1) * scale
         entry["has_amount"] = True
+
+
+def _format_range(lo, hi):
+    if abs(hi - lo) < 0.01:
+        return format_amount(lo)
+    return f"{format_amount(lo)}–{format_amount(hi)}"
 
 
 def _render_entry(entry):
     results = []
     for family, fam in sorted(entry.get("families", {}).items()):
-        unit = best_display_unit(family, fam["base"], fam["seen"])
-        display = fam["base"] / UNIT_FAMILIES[family][unit]
-        results.append((format_amount(display), unit))
-    for unit, total in sorted(entry.get("counts", {}).items()):
-        unit = unit[5:]
-        results.append((format_amount(total), unit))
+        unit = best_display_unit(family, fam["max"], fam["seen"])
+        factor = UNIT_FAMILIES[family][unit]
+        results.append((_format_range(fam["min"] / factor, fam["max"] / factor), unit))
+    for key, totals in sorted(entry.get("counts", {}).items()):
+        results.append((_format_range(totals[0], totals[1]), key[5:]))
     if not results:
         return "", ""
     qty, unit = results[0]
@@ -523,7 +553,8 @@ def build_list_from_plan():
     db = get_db()
     rows = db.execute(
         "SELECT mp.servings AS planned_servings, r.servings AS base_servings, r.ingredients "
-        "FROM meal_plan mp JOIN recipes r ON r.id = mp.recipe_id"
+        "FROM meal_plan mp JOIN recipes r ON r.id = mp.recipe_id "
+        "WHERE mp.done = 0"
     ).fetchall()
     for row in rows:
         scale = (row["planned_servings"] or row["base_servings"] or 4) / (row["base_servings"] or 4)
@@ -534,7 +565,7 @@ def build_list_from_plan():
                 continue
             entry = merged.setdefault(name, {"has_amount": False, "qty": "", "unit": ""})
             if parsed["amount"] is not None and row["base_servings"]:
-                _accumulate(entry, parsed["amount"], parsed["unit"], scale)
+                _accumulate(entry, parsed["amount"], parsed["amount_max"], parsed["unit"], scale)
                 entry["qty"], entry["unit"] = _render_entry(entry)
             elif not entry["has_amount"]:
                 entry["qty"], entry["unit"] = "", ""

@@ -6,6 +6,10 @@ FRACTIONS = {
     "⅛": 0.125, "⅜": 0.375, "⅝": 0.625, "⅞": 0.875, "⅕": 0.2, "⅖": 0.4,
 }
 
+FRACTION_CHARS = "".join(FRACTIONS.keys())
+NUMBER_PATTERN = rf"(?:\d+\s+)?\d+\s*/\s*\d+|\d+(?:\.\d+)?|\.\d+|(?:\d+\s*)?[{FRACTION_CHARS}]+"
+RANGE_PATTERN = rf"(?:{NUMBER_PATTERN})(?:\s*[-–]\s*(?:{NUMBER_PATTERN})|\s+to\s+(?:{NUMBER_PATTERN}))?"
+
 UNIT_ALIASES = {
     "g": "gram", "gr": "gram", "gram": "gram", "grams": "gram", "gramme": "gram",
     "kg": "kilogram", "kgs": "kilogram", "kilogram": "kilogram", "kilograms": "kilogram", "kilo": "kilogram",
@@ -38,10 +42,11 @@ UNIT_ALIASES = {
 
 
 class ParsedQuantity:
-    __slots__ = ("amount", "unit", "rest")
+    __slots__ = ("amount", "amount_max", "unit", "rest")
 
-    def __init__(self, amount, unit, rest):
+    def __init__(self, amount, unit, rest, amount_max=None):
         self.amount = amount
+        self.amount_max = amount_max
         self.unit = unit
         self.rest = rest
 
@@ -51,6 +56,29 @@ def normalize_unit(unit):
     return UNIT_ALIASES.get(unit, unit)
 
 
+def _amount_value(token):
+    token = token.strip()
+    match = re.match(r"^(\d+)\s+(\d+)\s*/\s*(\d+)$", token)
+    if match:
+        return int(match.group(1)) + int(match.group(2)) / int(match.group(3))
+    match = re.match(r"^(\d+)\s*/\s*(\d+)$", token)
+    if match:
+        return int(match.group(1)) / int(match.group(2))
+    match = re.match(r"^(\d+(?:\.\d+)?|\.\d+)$", token)
+    if match:
+        return float(match.group(1))
+    return None
+
+
+def _split_unit(rest):
+    unit_match = re.match(r"^([a-zA-Z][a-zA-Z. ]*?)\b\s*(.*)$", rest)
+    if unit_match:
+        candidate = normalize_unit(unit_match.group(1))
+        if candidate in UNIT_ALIASES.values():
+            return candidate, unit_match.group(2)
+    return "", rest
+
+
 def parse_quantity(text):
     text = text.strip()
     text = text.replace("½", " 1/2 ").replace("¼", " 1/4 ").replace("¾", " 3/4 ")
@@ -58,6 +86,18 @@ def parse_quantity(text):
     for sym, val in FRACTIONS.items():
         text = text.replace(sym, f" {val} ")
     text = text.strip()
+
+    match = re.match(rf"^({NUMBER_PATTERN})\s*[-–]\s*({NUMBER_PATTERN})\s*(.*)$", text)
+    if match is None:
+        match = re.match(rf"^({NUMBER_PATTERN})\s+to\s+({NUMBER_PATTERN})\s*(.*)$", text, re.IGNORECASE)
+    if match is not None:
+        lo = _amount_value(match.group(1))
+        hi = _amount_value(match.group(2))
+        if lo is not None and hi is not None:
+            if lo > hi:
+                lo, hi = hi, lo
+            unit, remainder = _split_unit(match.group(3))
+            return ParsedQuantity(lo, unit, remainder.strip(), amount_max=hi)
 
     match = re.match(r"^(\d+)\s+(\d+)\s*/\s*(\d+)(.*)$", text)
     if match:
@@ -73,14 +113,7 @@ def parse_quantity(text):
     match = re.match(r"^(\d+(?:\.\d+)?|\.\d+)\s*(.*)$", text)
     if match:
         amount = float(match.group(1))
-        rest = match.group(2)
-        unit_match = re.match(r"^([a-zA-Z][a-zA-Z. ]*?)\b\s*(.*)$", rest)
-        unit, remainder = "", rest
-        if unit_match:
-            candidate = normalize_unit(unit_match.group(1))
-            if candidate in UNIT_ALIASES.values():
-                unit = candidate
-                remainder = unit_match.group(2)
+        unit, remainder = _split_unit(match.group(2))
         return ParsedQuantity(amount, unit, remainder.strip())
 
     return ParsedQuantity(None, "", text)
