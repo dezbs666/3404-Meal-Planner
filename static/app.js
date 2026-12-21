@@ -3,7 +3,6 @@
 const $ = (id) => document.getElementById(id);
 const state = {
   recipes: [],
-  weekStart: null,
   plan: null,
   planChoiceRecipe: null,
   viewingRecipe: null,
@@ -496,135 +495,79 @@ $("btnHiddenIdeas").addEventListener("click", async () => {
 });
 
 /* ---------- planner ---------- */
-$("weekPrev").addEventListener("click", () => shiftWeek(-7));
-$("weekNext").addEventListener("click", () => shiftWeek(7));
-$("weekToday").addEventListener("click", () => { state.weekStart = null; loadPlan(); });
-
-function shiftWeek(days) {
-  if (!state.weekStart) {
-    const d = new Date();
-    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-    state.weekStart = d;
-  }
-  state.weekStart.setDate(state.weekStart.getDate() + days);
-  loadPlan();
-}
-
-function fmtWeekLabel(start) {
-  const opts = { month: "short", day: "numeric" };
-  const end = new Date(start);
-  end.setDate(end.getDate() + 6);
-  return `${start.toLocaleDateString(undefined, opts)} – ${end.toLocaleDateString(undefined, opts)}`;
-}
 
 async function loadPlan() {
-  const weekParam = state.weekStart ? weekKey(state.weekStart) : "";
-  state.plan = await api(`/api/plan${weekParam ? `?week=${weekParam}` : ""}`);
+  state.plan = await api("/api/plan");
   renderPlan();
 }
 
-function weekKey(d) {
-  const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 10);
-}
-
 function renderPlan() {
-  const start = new Date(state.plan.week_start + "T12:00:00");
-  $("weekLabel").textContent = fmtWeekLabel(start);
-  const today = weekKey(new Date());
-  const wrap = $("planDays");
+  const wrap = $("planList");
   wrap.innerHTML = "";
-  const options = state.recipes.length
-    ? state.recipes
-    : [];
-  for (const day of state.plan.days) {
-    const div = document.createElement("div");
-    div.className = "plan-day" + (day.date === today ? " today" : "");
-    const dt = new Date(day.date + "T12:00:00");
-    const dayName = dt.toLocaleDateString(undefined, { weekday: "long" });
-    const dateLabel = dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    let inner = `<div class="day-head"><span class="day-name">${esc(dayName)}</span><span class="day-date">${esc(dateLabel)}</span></div>`;
-    for (const entry of day.entries) {
-      inner += `<div class="plan-entry" data-plan="${entry.plan_id}">
-        <span class="name"></span>
-        <span class="serv">serves ${entry.planned_servings}</span>
-        <button class="remove" title="Remove from plan">✕</button>
-      </div>`;
-    }
-    inner += `<select class="pick"><option value="">+ Add a recipe…</option>${
-      options.map((r) => `<option value="${r.id}">${esc(r.title)}</option>`).join("")
-    }</select>`;
-    div.innerHTML = inner;
-    div.querySelectorAll(".plan-entry").forEach((row) => {
-      const planId = row.dataset.plan;
-      const entry = day.entries.find((e) => String(e.plan_id) === String(planId));
-      row.querySelector(".name").textContent = entry.title;
-      row.querySelector(".name").addEventListener("click", () => viewRecipe(entry.recipe_id));
-      row.querySelector(".remove").addEventListener("click", async () => {
-        await api(`/api/plan/${planId}`, { method: "DELETE" });
-        loadPlan();
-      });
-    });
-    const pick = div.querySelector(".pick");
-    pick.addEventListener("change", async () => {
-      if (!pick.value) return;
-      await api("/api/plan", { method: "POST", body: { date: day.date, recipe_id: parseInt(pick.value, 10) } });
-      pick.value = "";
-      toast("Added to plan");
+  const entries = (state.plan && state.plan.entries) || [];
+  $("planEmpty").classList.toggle("hidden", entries.length > 0);
+  for (const entry of entries) {
+    const row = document.createElement("div");
+    row.className = "plan-entry" + (entry.done ? " done" : "");
+    row.innerHTML = `
+      <button class="check" title="Mark as done">✓</button>
+      <span class="name"></span>
+      <span class="serv">serves ${entry.planned_servings}</span>
+      <button class="remove" title="Remove from plan">✕</button>`;
+    row.querySelector(".name").textContent = entry.title;
+    row.querySelector(".name").addEventListener("click", () => viewRecipe(entry.recipe_id));
+    row.querySelector(".check").addEventListener("click", async () => {
+      await api(`/api/plan/${entry.plan_id}`, { method: "PATCH" });
       loadPlan();
     });
-    wrap.appendChild(div);
-  }
-  if (!state.recipes.length) {
-    const note = document.createElement("p");
-    note.className = "hint";
-    note.textContent = "Add or import recipes first, then assign them to days here.";
-    wrap.appendChild(note);
+    row.querySelector(".remove").addEventListener("click", async () => {
+      await api(`/api/plan/${entry.plan_id}`, { method: "DELETE" });
+      loadPlan();
+    });
+    wrap.appendChild(row);
   }
 }
+
+$("btnClearDone").addEventListener("click", async () => {
+  const res = await api("/api/plan/clear-done", { method: "POST" });
+  toast(res.removed ? `Removed ${res.removed} completed meal(s)` : "No completed meals to clear");
+  loadPlan();
+});
 
 $("btnBuildList").addEventListener("click", async () => {
   const res = await api("/api/list/build", { method: "POST" });
   toast(res.added || res.updated
     ? `Shopping list updated (${res.added} added, ${res.updated} merged)`
-    : "Plan is empty — add recipes to days first");
+    : "No upcoming meals — add some first");
   document.querySelector('.tab[data-tab="list"]').click();
 });
 
 function openPlanDays(recipe) {
   state.planChoiceRecipe = recipe;
   $("planServings").value = recipe.servings;
-  const wrap = $("planDayChoices");
-  wrap.innerHTML = "";
-  const start = new Date((state.plan ? state.plan.week_start : weekKey(new Date())) + "T12:00:00");
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(start);
-    d.setDate(d.getDate() + i);
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "planChoice ghost";
-    btn.innerHTML = `<b></b><span class="hint"></span>`;
-    btn.children[0].textContent = d.toLocaleDateString(undefined, { weekday: "long" });
-    btn.children[1].textContent = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    btn.addEventListener("click", async () => {
-      await api("/api/plan", {
-        method: "POST",
-        body: {
-          date: weekKey(d),
-          recipe_id: recipe.id,
-          servings: parseInt($("planServings").value, 10) || recipe.servings,
-        },
-      });
-      dlgPlanDays.close();
-      dlgView.close();
-      state.weekStart = start;
-      toast(`Added to ${btn.children[1].textContent}`);
-      document.querySelector('.tab[data-tab="planner"]').click();
-    });
-    wrap.appendChild(btn);
-  }
+  $("planRecipeName").textContent = recipe.title;
   dlgPlanDays.showModal();
 }
+
+$("btnConfirmPlan").addEventListener("click", async () => {
+  const recipe = state.planChoiceRecipe;
+  if (!recipe) return;
+  try {
+    await api("/api/plan", {
+      method: "POST",
+      body: {
+        recipe_id: recipe.id,
+        servings: parseInt($("planServings").value, 10) || recipe.servings,
+      },
+    });
+    dlgPlanDays.close();
+    dlgView.close();
+    toast(`Added “${recipe.title}” to upcoming meals`);
+    document.querySelector('.tab[data-tab="planner"]').click();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
 
 /* ---------- shopping list ---------- */
 async function loadList() {

@@ -11,13 +11,15 @@ no subscription, no company that can shut it down.
   schema.org JSON-LD and HTML microdata.
 - **Add your own recipes** — simple form: title, servings, ingredients one per
   line (`2 cups cooked rice`, `1/2 onion, diced`), instructions, tags.
-- **Weekly meal planner** — assign recipes to days of the week (Monday-start),
-  move between weeks, set servings per planned meal.
-- **Shopping list** — one tap builds a combined list from everything in your
-  plan. Identical ingredients merge and quantities scale to planned servings
-  (`1½ cups` + `2 cups` → `3½ cups`). Items are grouped by store section
-  (produce, meat, dairy…). Add any other grocery items yourself, check things
-  off as you shop, or clear the list and start over.
+- **Upcoming meals** — a simple queue of meals to cook: add recipes with a
+  serving count, tap ✓ once you've had one, and clear completed meals away.
+  No calendar and no week switching.
+- **Shopping list** — one tap builds a combined list from your upcoming
+  (not yet cooked) meals. Identical ingredients merge and quantities scale to
+  planned servings (`1½ cups` + `2 cups` → `3½ cups`), and recipe ranges like
+  `1-2 cups` stay ranges on the list (`1–2 cups`). Items are grouped by store
+  section (produce, meat, dairy…). Add any other grocery items yourself, check
+  things off as you shop, or clear the list and start over.
 - **Recipe ideas** — a built-in set of simple, family-tested suggestions with
   filters for gluten-free, no beef, "easy on nightshades & potatoes" (and
   never Brussels sprouts!), plus a **complete meals with veggies** preference.

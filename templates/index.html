@@ -58,12 +58,12 @@
 
   <section id="tab-planner" class="tab-page hidden">
     <div class="toolbar">
-      <button id="weekPrev">←</button>
-      <h2 id="weekLabel"></h2>
-      <button id="weekNext">→</button>
-      <button id="weekToday" class="ghost">This week</button>
+      <h2>Upcoming meals</h2>
+      <button id="btnClearDone" class="ghost">Clear done</button>
     </div>
-    <div id="planDays" class="plan-days"></div>
+    <p class="hint" style="margin:0 0 10px">Tap ✓ once you've had a meal — done meals don't count toward the shopping list. Clear them away with <b>Clear done</b>.</p>
+    <div id="planList" class="plan-list"></div>
+    <div id="planEmpty" class="empty hidden">No upcoming meals yet. Open a recipe and tap <b>📅 Add to plan</b>.</div>
     <button id="btnBuildList" class="primary block">🛒 Build shopping list from plan</button>
   </section>
 
@@ -120,11 +120,12 @@
 </dialog>
 
 <dialog id="dlgPlanDays" class="sheet small">
-  <h2>Add to which day?</h2>
-  <div id="planDayChoices"></div>
+  <h2>Add to upcoming meals</h2>
+  <p id="planRecipeName" class="hint"></p>
   <label class="servings-choose">Servings <input id="planServings" type="number" min="1" value="4"></label>
   <div class="dialog-actions">
     <button type="button" class="ghost" onclick="dlgPlanDays.close()">Cancel</button>
+    <button type="button" class="primary" id="btnConfirmPlan">Add</button>
   </div>
 </dialog>
 
